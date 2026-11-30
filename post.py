@@ -129,12 +129,45 @@ def pick_prompt(post_date):
 
 
 def known_quotes():
-    """Az eddigi idezetek, hogy ne ismetlodjenek."""
+    """Az eddigi idezetek idorendben (kiposztolt, aztan a sorban allok), hogy ne ismetlodjenek."""
     out = []
-    for folder in (QUEUE, RED_QUEUE, POSTED):
+    for folder in (POSTED, RED_QUEUE, QUEUE):
         if folder.exists():
-            out += [p.read_text(encoding="utf-8").strip() for p in folder.glob("*.txt")]
+            out += [p.read_text(encoding="utf-8").strip() for p in sorted(folder.glob("*.txt"))]
     return [q for q in out if q]
+
+
+_STOP = set("""about after again also always another because been before being both cannot could does doing
+down even ever every from have having here into just keeps last least like long made many more most much
+must never next nobody none only other over same since some still such than that their them then there these
+they thing things this those through till time today under until very want wants what when where which while
+whom will with without would years your yours once finally started stopped going pretending""".split())
+
+
+def overused_words(quotes, window=45, min_count=2):
+    """A legutobbi idezetekben tobbszor elofordulo tartalmas szavak (motivumok), ezeket tiltjuk."""
+    counts = {}
+    for q in quotes[-window:]:
+        for w in set(re.findall(r"[a-z]+", q.lower())):
+            if len(w) >= 4 and w not in _STOP:
+                w = w[:-1] if w.endswith("s") and len(w) > 4 else w
+                counts[w] = counts.get(w, 0) + 1
+    return sorted(w for w, c in counts.items() if c >= min_count)
+
+
+# Mondatformak, naponta egy veletlen, hogy ne egy sablonra irodjon minden
+QUOTE_FORMS = [
+    "two short sentences, the second one a dry twist",
+    "one short sentence that starts with 'He'",
+    "addressed to the reader as 'you'",
+    "a tiny absurd fact about him, with a specific year or weekday",
+    "starts with 'Every' or 'Somewhere'",
+    "a very short line, under 10 words",
+    "a small observation about his face, eyes or expression",
+    "something he owns, and his strange relationship with it",
+    "a quiet exchange between him and a stranger",
+    "a general truth about weary men, said deadpan",
+]
 
 
 def generate_quote(red=False):
@@ -148,12 +181,19 @@ def generate_quote(red=False):
         except FileNotFoundError:
             return ""
 
-    recent = "\n".join(known_quotes()[-60:])
+    known = known_quotes()
+    banned = ", ".join(overused_words(known))
+    pool = [q for q in known if len(q) < 140]
+    samples = "\n".join(random.sample(pool, min(12, len(pool))))
+    form = random.choice(QUOTE_FORMS)
     rules = (
         "Rules: English, max 20 words, no hashtags, no quotation marks around it, no emojis. "
         "No politics, religious commentary, violence, death of real people, or real names. "
+        "Avoid the template 'The X has been ... for years, and he ...'. Vary the sentence shape.\n"
+        f"Do NOT use any of these overused words or objects: {banned}\n"
+        "Pick a fresh subject that none of the earlier captions used. "
         "Do not repeat or closely paraphrase any of these earlier captions:\n"
-        f"{recent}\n\n"
+        + "\n".join(known) + "\n\n"
     )
     if red:
         red_refs = read("quote_style_red.txt").strip() + "\n" + read("quote_style_red_learned.txt").strip()
@@ -176,8 +216,9 @@ def generate_quote(red=False):
             "abstract cubist portraits of suspicious, weary, bald men with a blue background.\n"
             "Tone: surreal, absurd, quietly melancholic, dry humour, contemplative. "
             "Match the voice of these examples exactly:\n\n"
-            f"{read('quote_style.txt')}\n\n"
+            f"{read('quote_style.txt')}\n{samples}\n\n"
             + rules +
+            f"Shape for this one: {form}.\n"
             "Reply with the caption only."
         )
     try:
@@ -191,6 +232,7 @@ def generate_quote(red=False):
             json={
                 "model": QUOTE_MODEL,
                 "max_tokens": 700 if red else 100,
+                "temperature": 1.0,
                 "messages": [{"role": "user", "content": prompt}],
             },
             timeout=90,
